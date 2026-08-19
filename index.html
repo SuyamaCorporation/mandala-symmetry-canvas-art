@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>マンダラ シンメトリー キャンバスアート</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  canvas { cursor: crosshair; touch-action: none; }
+</style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen">
+<div class="max-w-3xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center mb-1 text-purple-300">🪷 マンダラ シンメトリー アート</h1>
+  <p class="text-center text-gray-400 text-sm mb-3">ドラッグで描くと対称に反映されます</p>
+
+  <!-- Controls -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
+    <!-- Symmetry -->
+    <div class="bg-gray-800 rounded-xl p-2">
+      <label class="text-xs text-gray-400 block mb-1">対称数: <span id="sym-val">8</span>方向</label>
+      <input type="range" id="symmetry" min="2" max="16" value="8" step="2" oninput="updateSym()" class="w-full">
+    </div>
+    <!-- Brush size -->
+    <div class="bg-gray-800 rounded-xl p-2">
+      <label class="text-xs text-gray-400 block mb-1">ブラシ: <span id="size-val">4</span>px</label>
+      <input type="range" id="brush-size" min="1" max="20" value="4" oninput="document.getElementById('size-val').textContent=this.value" class="w-full">
+    </div>
+    <!-- Background -->
+    <div class="bg-gray-800 rounded-xl p-2">
+      <label class="text-xs text-gray-400 block mb-1">背景色</label>
+      <select id="bg-color" class="w-full bg-gray-700 text-white text-sm rounded px-1 py-1" onchange="setBg()">
+        <option value="#000000">黒</option>
+        <option value="#ffffff">白</option>
+        <option value="#1a1a2e">ダークブルー</option>
+        <option value="#2d0030">ダークパープル</option>
+        <option value="#1a2e1a">ダークグリーン</option>
+      </select>
+    </div>
+    <!-- Actions -->
+    <div class="bg-gray-800 rounded-xl p-2 flex flex-col gap-1">
+      <button onclick="clearCanvas()" class="bg-red-700 hover:bg-red-600 text-xs py-1 rounded">🗑 消去</button>
+      <button onclick="saveImage()" class="bg-blue-600 hover:bg-blue-500 text-xs py-1 rounded">💾 PNG保存</button>
+    </div>
+  </div>
+
+  <!-- Color palette -->
+  <div class="bg-gray-800 rounded-xl p-3 mb-3">
+    <div class="flex flex-wrap gap-2 items-center">
+      <span class="text-xs text-gray-400">色選択:</span>
+      <div id="preset-colors" class="flex flex-wrap gap-1"></div>
+      <input type="color" id="custom-color" value="#ffffff" onchange="setCustomColor()" class="w-8 h-8 rounded cursor-pointer border-2 border-gray-500">
+      <span class="text-xs text-gray-500">カスタム</span>
+    </div>
+  </div>
+
+  <!-- Canvas -->
+  <div class="flex justify-center">
+    <canvas id="canvas" width="480" height="480" class="rounded-2xl" style="background:#000;max-width:100%"></canvas>
+  </div>
+
+  <p class="text-center text-gray-500 text-xs mt-2">マウスまたはタッチでドラッグして描画</p>
+</div>
+
+<script>
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+const PRESET_COLORS = [
+  '#ffffff','#ff4444','#ff8c00','#ffd700','#44cc44',
+  '#4488ff','#cc44ff','#ff69b4','#00cccc','#ff6600',
+  '#88ff00','#0044ff',
+];
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const W = 480, H = 480;
+
+let currentColor = '#ffffff';
+let symmetry = 8;
+let isDrawing = false;
+let lastX = null, lastY = null;
+let bgColor = '#000000';
+
+// Background layer canvas
+const bgCanvas = document.createElement('canvas');
+bgCanvas.width = W; bgCanvas.height = H;
+const bgCtx = bgCanvas.getContext('2d');
+
+function setBg() {
+  bgColor = document.getElementById('bg-color').value;
+  bgCtx.fillStyle = bgColor;
+  bgCtx.fillRect(0,0,W,H);
+  canvas.style.background = bgColor;
+}
+
+function updateSym() {
+  symmetry = parseInt(document.getElementById('symmetry').value);
+  document.getElementById('sym-val').textContent = symmetry;
+}
+
+function buildPresetColors() {
+  const el = document.getElementById('preset-colors');
+  PRESET_COLORS.forEach(c=>{
+    const btn = document.createElement('button');
+    btn.style.width='24px';
+    btn.style.height='24px';
+    btn.style.background=c;
+    btn.style.borderRadius='50%';
+    btn.style.border='2px solid transparent';
+    btn.onclick=()=>{
+      currentColor=c;
+      document.getElementById('custom-color').value=c;
+      highlightColor(btn);
+    };
+    btn.title=c;
+    el.appendChild(btn);
+  });
+}
+
+function highlightColor(selectedBtn) {
+  document.querySelectorAll('#preset-colors button').forEach(b=>{
+    b.style.border='2px solid transparent';
+  });
+  if(selectedBtn) selectedBtn.style.border='2px solid white';
+}
+
+function setCustomColor() {
+  currentColor = document.getElementById('custom-color').value;
+  highlightColor(null);
+}
+
+function getPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = W / rect.width;
+  const scaleY = H / rect.height;
+  if(e.touches) {
+    return [
+      (e.touches[0].clientX - rect.left)*scaleX,
+      (e.touches[0].clientY - rect.top)*scaleY,
+    ];
+  }
+  return [(e.clientX-rect.left)*scaleX, (e.clientY-rect.top)*scaleY];
+}
+
+function drawLine(x0,y0,x1,y1) {
+  const cx=W/2, cy=H/2;
+  const bs = parseInt(document.getElementById('brush-size').value);
+
+  for(let i=0;i<symmetry;i++) {
+    const angle = (2*Math.PI/symmetry)*i;
+    const cos=Math.cos(angle), sin=Math.sin(angle);
+
+    const rotate = ([px,py]) => [
+      cx + (px-cx)*cos - (py-cy)*sin,
+      cy + (px-cx)*sin + (py-cy)*cos,
+    ];
+    const mirror = ([px,py]) => [px-cx, py-cy];
+
+    ctx.strokeStyle=currentColor;
+    ctx.lineWidth=bs;
+    ctx.lineCap='round';
+    ctx.lineJoin='round';
+    ctx.shadowColor=currentColor;
+    ctx.shadowBlur=bs>6?bs*0.5:0;
+
+    const [rx0,ry0]=rotate([x0,y0]);
+    const [rx1,ry1]=rotate([x1,y1]);
+
+    ctx.beginPath();
+    ctx.moveTo(rx0,ry0);
+    ctx.lineTo(rx1,ry1);
+    ctx.stroke();
+
+    // Mirror image
+    const [mx0,my0]=rotate([2*cx-x0,y0]);
+    const [mx1,my1]=rotate([2*cx-x1,y1]);
+    ctx.beginPath();
+    ctx.moveTo(mx0,my0);
+    ctx.lineTo(mx1,my1);
+    ctx.stroke();
+  }
+  ctx.shadowBlur=0;
+}
+
+function startDraw(e) {
+  isDrawing=true;
+  const [x,y]=getPos(e);
+  lastX=x; lastY=y;
+  drawLine(x,y,x,y);
+  e.preventDefault();
+}
+function doDraw(e) {
+  if(!isDrawing) return;
+  const [x,y]=getPos(e);
+  drawLine(lastX,lastY,x,y);
+  lastX=x; lastY=y;
+  e.preventDefault();
+}
+function stopDraw() { isDrawing=false; lastX=null; lastY=null; }
+
+canvas.addEventListener('mousedown',startDraw);
+canvas.addEventListener('mousemove',doDraw);
+canvas.addEventListener('mouseup',stopDraw);
+canvas.addEventListener('mouseleave',stopDraw);
+canvas.addEventListener('touchstart',startDraw,{passive:false});
+canvas.addEventListener('touchmove',doDraw,{passive:false});
+canvas.addEventListener('touchend',stopDraw);
+
+function clearCanvas() {
+  ctx.clearRect(0,0,W,H);
+}
+
+function saveImage() {
+  // Compose bg + drawing
+  const out = document.createElement('canvas');
+  out.width=W; out.height=H;
+  const octx=out.getContext('2d');
+  octx.fillStyle=bgColor;
+  octx.fillRect(0,0,W,H);
+  octx.drawImage(canvas,0,0);
+  const link=document.createElement('a');
+  link.download='mandala-'+Date.now()+'.png';
+  link.href=out.toDataURL('image/png');
+  link.click();
+}
+
+buildPresetColors();
+setBg();
+</script>
+</body>
+</html>
